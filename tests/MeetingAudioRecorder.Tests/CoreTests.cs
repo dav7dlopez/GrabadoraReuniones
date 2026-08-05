@@ -1,4 +1,5 @@
 using MeetingAudioRecorder;
+using Xunit;
 
 namespace MeetingAudioRecorder.Tests;
 
