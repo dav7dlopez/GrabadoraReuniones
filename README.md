@@ -1,15 +1,15 @@
-# Meeting Audio Recorder 1.0.0
+# Meeting Audio Recorder 1.1.0
 
 Grabadora local y portable para Windows 11: mezcla el micrófono elegido y el audio reproducido por el dispositivo de salida elegido (WASAPI loopback) en un único archivo. No se conecta a Teams ni a Internet.
 
 ## Uso (una página)
 
 1. Descargue y descomprima `MeetingAudioRecorder-1.0.0-win-x64-portable.zip` en una carpeta donde tenga permiso de escritura.
-2. Abra `MeetingAudioRecorder.exe`. En **Configuración**, elija como salida el endpoint de sus auriculares USB (por ejemplo, *Plantronics/Poly Blackwire 3225 Series*) y como micrófono su entrada correspondiente. Seleccione MP3 (recomendado) o WAV.
-3. Antes de una reunión, pulse **Iniciar grabación** y confirme que las dos barras de nivel reaccionan al hablar y reproducir audio. Detenga esa prueba; puede borrar el archivo generado.
-4. Inicie la grabación para la reunión y pulse **Detener** al terminar. Abra la carpeta de grabaciones para acceder al resultado.
+2. Abra `MeetingAudioRecorder.exe`. En **Configuración**, elija como salida el endpoint de sus auriculares USB (por ejemplo, *Plantronics/Poly Blackwire 3225 Series*) y como micrófono su entrada correspondiente. Seleccione MP3 (recomendado) o WAV y la carpeta de destino.
+3. Al abrir, las dos barras monitorizan los dispositivos sin grabar ni generar eco. Compruebe que reaccionan al hablar y reproducir audio.
+4. Inicie la grabación para la reunión y pulse **Detener** al terminar. Puede confirmar un nombre y ubicación; si cancela ese diálogo se conserva la grabación con su nombre automático.
 
-La aplicación guarda la configuración en `data/settings.json`, las grabaciones en `Recordings/` y los registros técnicos rotatorios en `logs/`, todo junto al ejecutable. No requiere instalación, privilegios de administrador, .NET, drivers virtuales ni registro de Windows.
+La aplicación guarda la configuración de dispositivos por ID y nombre de respaldo, formato, ganancias, carpeta, preferencia de guardado y tamaño de ventana en `data/settings.json`. Si el archivo se corrompe se conserva una copia `.bak` y se cargan valores seguros. Las grabaciones se guardan por defecto en `Recordings/` y los registros técnicos rotatorios en `logs/`, todo junto al ejecutable. No requiere instalación, privilegios de administrador, .NET, drivers virtuales ni registro de Windows.
 
 ## Arquitectura
 

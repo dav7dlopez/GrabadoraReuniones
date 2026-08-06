@@ -18,4 +18,25 @@ public sealed class CoreTests
     {
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")); try { var store = new SettingsStore(dir); store.Save(new AppSettings { RenderDeviceId = "render", MicrophoneGain = .7f }); var loaded = store.Load(); Assert.Equal("render", loaded.RenderDeviceId); Assert.Equal(.7f, loaded.MicrophoneGain); } finally { Directory.Delete(dir, true); }
     }
+    [Fact] public void Device_selection_prefers_stable_id_then_name()
+    {
+        var devices = new[] { new DeviceIdentity("old", "Auriculares"), new DeviceIdentity("new", "Auriculares USB") };
+        Assert.Equal("new", DeviceSelection.Resolve(devices, "new", "Auriculares", d => d)?.Id);
+        Assert.Equal("old", DeviceSelection.Resolve(devices, "missing", "Auriculares", d => d)?.Id);
+    }
+    [Fact] public void Corrupt_settings_are_backed_up_and_defaults_loaded()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")); try { Directory.CreateDirectory(Path.Combine(dir, "data")); File.WriteAllText(Path.Combine(dir, "data", "settings.json"), "not-json"); var store = new SettingsStore(dir); var settings = store.Load(); Assert.Equal("Recordings", settings.RecordingsFolder); Assert.Single(Directory.GetFiles(Path.Combine(dir, "data"), "*.bak")); } finally { Directory.Delete(dir, true); }
+    }
+    [Fact] public void Destination_supports_portable_and_absolute_paths()
+    {
+        Assert.EndsWith(Path.Combine("app", "Recordings"), RecordingNames.ResolveFolder(Path.Combine(Path.DirectorySeparatorChar.ToString(), "app"), "Recordings"));
+        Assert.Equal(Path.GetFullPath(Path.GetTempPath()), RecordingNames.ResolveFolder("ignored", Path.GetTempPath()));
+    }
+    [Theory] [InlineData("Reunion: Proyecto", "Reunion_ Proyecto")] [InlineData("CON", "Reunion")] [InlineData("  ", "Reunion")]
+    public void File_names_are_sanitized(string value, string expected) => Assert.Equal(expected, RecordingNames.SanitizeStem(value));
+    [Fact] public void Ask_for_name_preference_persists()
+    {
+        var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")); try { var store = new SettingsStore(dir); store.Save(new AppSettings { AskForNameOnStop = false, RecordingsFolder = "D:\\Audio" }); var loaded = store.Load(); Assert.False(loaded.AskForNameOnStop); Assert.Equal("D:\\Audio", loaded.RecordingsFolder); } finally { Directory.Delete(dir, true); }
+    }
 }

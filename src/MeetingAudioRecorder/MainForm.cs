@@ -4,65 +4,121 @@ namespace MeetingAudioRecorder;
 
 public sealed class MainForm : Form
 {
-    private readonly string _baseDirectory; private readonly SettingsStore _settingsStore; private readonly AppLogger _log; private readonly DeviceService _devices = new();
-    private AppSettings _settings; private RecordingEngine? _engine; private DateTime _started; private readonly System.Windows.Forms.Timer _timer = new() { Interval = 200 };
+    private readonly string _baseDirectory; private readonly SettingsStore _settingsStore; private readonly AppLogger _log; private readonly DeviceService _devices = new(); private readonly AudioMonitor _monitor;
+    private AppSettings _settings; private RecordingEngine? _engine; private DateTime _started; private readonly System.Windows.Forms.Timer _timer = new() { Interval = 180 };
     private readonly Button _start = new() { Text = "Iniciar grabación", AutoSize = true }, _stop = new() { Text = "Detener", AutoSize = true, Enabled = false };
-    private readonly Label _status = new() { Text = "Preparado", AutoSize = true }, _duration = new() { Text = "00:00:00", AutoSize = true }, _file = new() { AutoSize = true, MaximumSize = new Size(430, 0) };
-    private readonly ProgressBar _micLevel = new() { Maximum = 100, Width = 230 }, _systemLevel = new() { Maximum = 100, Width = 230 };
+    private readonly Label _status = new() { AutoSize = true }, _duration = new() { Text = "00:00:00", AutoSize = true }, _file = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
+    private readonly ProgressBar _micLevel = new() { Maximum = 100, Dock = DockStyle.Fill }, _systemLevel = new() { Maximum = 100, Dock = DockStyle.Fill };
     public MainForm(string baseDirectory)
     {
-        _baseDirectory = baseDirectory; _settingsStore = new(baseDirectory); _settings = _settingsStore.Load(); _log = new(baseDirectory);
-        Text = "Meeting Audio Recorder 1.0.0"; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; ClientSize = new Size(490, 255); StartPosition = FormStartPosition.CenterScreen;
-        var settings = new Button { Text = "Configuración", AutoSize = true }; var recordings = new LinkLabel { Text = "Abrir grabaciones", AutoSize = true }; var logs = new LinkLabel { Text = "Abrir logs", AutoSize = true };
-        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, AutoSize = true };
-        panel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); panel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        void Row(string label, Control control) { panel.RowStyles.Add(new RowStyle(SizeType.AutoSize)); panel.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 5, 12, 5) }, 0, panel.RowCount); panel.Controls.Add(control, 1, panel.RowCount++); }
-        var buttons = new FlowLayoutPanel { AutoSize = true }; buttons.Controls.AddRange([_start, _stop, settings]);
-        Row("Estado", _status); Row("Duración", _duration); Row("Micrófono", _micLevel); Row("Audio de salida", _systemLevel); Row("Archivo", _file); Row("", buttons); var links = new FlowLayoutPanel { AutoSize = true }; links.Controls.AddRange([recordings, logs]); Row("", links);
-        panel.Controls.Add(new Label { Text = "Grabe únicamente conforme a las políticas de su empresa y la legislación aplicable.", AutoSize = true, MaximumSize = new Size(440, 0), ForeColor = Color.DimGray }, 0, panel.RowCount); panel.SetColumnSpan(panel.GetControlFromPosition(0, panel.RowCount)!, 2); Controls.Add(panel);
-        _start.Click += (_, _) => Start(); _stop.Click += async (_, _) => await StopAsync(); settings.Click += (_, _) => Configure(); recordings.Click += (_, _) => OpenFolder(Path.Combine(_baseDirectory, _settings.RecordingsFolder)); logs.Click += (_, _) => OpenFolder(Path.Combine(_baseDirectory, "logs")); _timer.Tick += (_, _) => UpdateDisplay();
-        FormClosing += async (_, e) => { if (_engine is null) return; e.Cancel = true; if (MessageBox.Show("Hay una grabación en curso. ¿Desea detenerla y cerrar?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) { await StopAsync(); Close(); } };
-        _log.Info($"Meeting Audio Recorder 1.0.0 started; OS={Environment.OSVersion}");
+        _baseDirectory = baseDirectory; _log = new(baseDirectory); _settingsStore = new(baseDirectory); _settingsStore.Warning += ShowWarning; _settings = _settingsStore.Load(); _monitor = new(_log); _monitor.Failed += ShowFailure;
+        Text = "Meeting Audio Recorder 1.1.0"; MinimumSize = new Size(560, 380); Size = new Size(Math.Max(_settings.WindowWidth, 640), Math.Max(_settings.WindowHeight, 420)); StartPosition = _settings.WindowX >= 0 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
+        if (_settings.WindowX >= 0) Location = new Point(_settings.WindowX, _settings.WindowY); if (_settings.WindowMaximized) WindowState = FormWindowState.Maximized;
+        AutoScaleMode = AutoScaleMode.Dpi;
+        var configuration = new Button { Text = "Configuración", AutoSize = true }; var recordings = new LinkLabel { Text = "Abrir grabaciones", AutoSize = true }; var logs = new LinkLabel { Text = "Abrir logs", AutoSize = true }; var openFile = new LinkLabel { Text = "Abrir archivo", AutoSize = true };
+        var content = new TableLayoutPanel { AutoSize = true, Dock = DockStyle.Top, Padding = new Padding(18), ColumnCount = 2, GrowStyle = TableLayoutPanelGrowStyle.AddRows };
+        content.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); content.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        void Row(string label, Control control) { var row = content.RowCount; content.RowStyles.Add(new RowStyle(SizeType.AutoSize)); content.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 6, 16, 6) }, 0, row); control.Margin = new Padding(0, 6, 0, 6); content.Controls.Add(control, 1, row); }
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true }; buttons.Controls.AddRange([_start, _stop, configuration]);
+        var levels = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true }; levels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); levels.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); levels.Controls.Add(_micLevel, 0, 0); levels.Controls.Add(new Label { Text = "preganancia", AutoSize = true, Anchor = AnchorStyles.Left }, 1, 0);
+        var outputLevels = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, AutoSize = true }; outputLevels.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100)); outputLevels.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); outputLevels.Controls.Add(_systemLevel, 0, 0); outputLevels.Controls.Add(new Label { Text = "preganancia", AutoSize = true, Anchor = AnchorStyles.Left }, 1, 0);
+        var links = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true }; links.Controls.AddRange([recordings, openFile, logs]);
+        Row("Estado", _status); Row("Duración", _duration); Row("Micrófono", levels); Row("Audio de salida", outputLevels); Row("Archivo", _file); Row("", buttons); Row("", links);
+        var legal = new Label { Text = "Grabe únicamente conforme a las políticas de su empresa y la legislación aplicable.", AutoSize = true, ForeColor = Color.DimGray, MaximumSize = new Size(800, 0), Margin = new Padding(0, 12, 0, 0) }; content.Controls.Add(legal, 0, content.RowCount); content.SetColumnSpan(legal, 2);
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true }; scroll.Controls.Add(content); Controls.Add(scroll);
+        new ToolTip().SetToolTip(_start, "Comienza a mezclar micrófono y audio de salida en un archivo local."); new ToolTip().SetToolTip(configuration, "Seleccione dispositivos, carpeta, formato y ganancias."); new ToolTip().SetToolTip(_micLevel, "Nivel de entrada antes de aplicar la ganancia.");
+        _start.Click += (_, _) => Start(); _stop.Click += async (_, _) => await StopAsync(); configuration.Click += (_, _) => Configure(); recordings.Click += (_, _) => OpenFolder(CurrentFolder()); logs.Click += (_, _) => OpenFolder(Path.Combine(_baseDirectory, "logs")); openFile.Click += (_, _) => OpenFile(); _timer.Tick += (_, _) => UpdateDisplay();
+        FormClosing += async (_, e) => { if (_engine is not null) { e.Cancel = true; if (MessageBox.Show("Hay una grabación en curso. ¿Desea detenerla y cerrar?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) { await StopAsync(); Close(); } return; } SaveWindowSettings(); };
+        _timer.Start(); StartMonitoring(); _log.Info($"Meeting Audio Recorder 1.1.0 started; OS={Environment.OSVersion}");
+    }
+    private AudioDevice? SelectedRender() => DeviceSelection.Resolve(_devices.RenderDevices(), _settings.RenderDeviceId, _settings.RenderDeviceName, d => new(d.Id, d.Name));
+    private AudioDevice? SelectedMicrophone() => DeviceSelection.Resolve(_devices.CaptureDevices(), _settings.CaptureDeviceId, _settings.CaptureDeviceName, d => new(d.Id, d.Name));
+    private void StartMonitoring()
+    {
+        if (_engine is not null) return; var render = SelectedRender(); var mic = SelectedMicrophone();
+        if (render is null || mic is null) { _monitor.Dispose(); _status.Text = "Error de dispositivo: seleccione dispositivos válidos"; return; }
+        _monitor.Start(render, mic); _status.Text = "Preparado y monitorizando";
     }
     private void Configure()
     {
-        using var dialog = new SettingsForm(_devices, _settings); if (dialog.ShowDialog(this) != DialogResult.OK) return;
-        _settings = dialog.Settings; _settingsStore.Save(_settings);
+        _monitor.Dispose(); using var dialog = new SettingsForm(_devices, _settings, _baseDirectory); if (dialog.ShowDialog(this) == DialogResult.OK) { _settings = dialog.Settings; TrySaveSettings(); } StartMonitoring();
     }
     private void Start()
     {
-        var render = _devices.RenderDevices().FirstOrDefault(d => d.Id == _settings.RenderDeviceId); var mic = _devices.CaptureDevices().FirstOrDefault(d => d.Id == _settings.CaptureDeviceId);
-        if (render is null || mic is null) { MessageBox.Show("Seleccione un dispositivo de salida y un micrófono válidos en Configuración.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
-        try { var folder = Path.GetFullPath(Path.Combine(_baseDirectory, _settings.RecordingsFolder)); var final = RecordingNames.Create(folder, DateTime.Now, _settings.OutputFormat == "WAV" ? ".wav" : ".mp3"); var temp = final + ".recording.wav"; _engine = new(render, mic, _log) { MicrophoneGain = _settings.MicrophoneGain, SystemGain = _settings.SystemGain }; _engine.Failed += ShowFailure; _engine.Start(temp); _file.Text = Path.GetFileName(final); _file.Tag = final; _started = DateTime.Now; _status.Text = "Grabando"; _start.Enabled = false; _stop.Enabled = true; _timer.Start(); }
-        catch (Exception ex) { _log.Error("Start requested", ex); MessageBox.Show(ex.Message, "No se pudo iniciar", MessageBoxButtons.OK, MessageBoxIcon.Error); _engine?.Dispose(); _engine = null; }
+        var render = SelectedRender(); var mic = SelectedMicrophone(); if (render is null || mic is null) { MessageBox.Show("Seleccione un dispositivo de salida y un micrófono válidos en Configuración.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; }
+        try
+        {
+            var folder = CurrentFolder(); Directory.CreateDirectory(folder); var final = RecordingNames.Create(folder, DateTime.Now, _settings.OutputFormat == "WAV" ? ".wav" : ".mp3"); var temp = final + ".recording.wav";
+            _monitor.Dispose(); _engine = new(render, mic, _log) { MicrophoneGain = _settings.MicrophoneGain, SystemGain = _settings.SystemGain }; _engine.Failed += ShowFailure; _engine.Start(temp); _file.Text = Path.GetFileName(final); _file.Tag = final; _started = DateTime.Now; _status.Text = "Grabando"; _start.Enabled = false; _stop.Enabled = true;
+        }
+        catch (Exception ex) { _log.Error("Start requested", ex); ShowError("No se pudo iniciar la grabación", ex.Message); _engine?.Dispose(); _engine = null; StartMonitoring(); }
     }
     private async Task StopAsync()
     {
-        var engine = _engine; if (engine is null) return; _stop.Enabled = false; _status.Text = "Finalizando archivo"; _timer.Stop();
-        try { var saved = await engine.StopAsync((string)_file.Tag!, _settings.OutputFormat); _file.Text = saved; _status.Text = "Grabación guardada"; }
-        catch (Exception ex) { _log.Error("Stop requested", ex); _status.Text = "Error"; MessageBox.Show($"No se pudo finalizar: {ex.Message}", Text, MessageBoxButtons.OK, MessageBoxIcon.Error); }
-        finally { engine.Dispose(); _engine = null; _start.Enabled = true; }
+        var engine = _engine; if (engine is null) return; _stop.Enabled = false; _status.Text = "Finalizando archivo";
+        try
+        {
+            var saved = await engine.StopAsync((string)_file.Tag!, _settings.OutputFormat); _status.Text = "Guardando";
+            if (_settings.AskForNameOnStop) saved = ChooseFinalName(saved);
+            _file.Text = saved; _file.Tag = saved; _status.Text = "Grabación guardada";
+        }
+        catch (Exception ex) { _log.Error("Stop requested", ex); _status.Text = "Error"; ShowError("No se pudo finalizar la grabación", ex.Message); }
+        finally { engine.Dispose(); _engine = null; _start.Enabled = true; StartMonitoring(); }
     }
-    private void UpdateDisplay() { if (_engine is null) return; _duration.Text = (DateTime.Now - _started).ToString(@"hh\:mm\:ss"); _micLevel.Value = Math.Min(100, (int)(_engine.MicrophonePeak * 100)); _systemLevel.Value = Math.Min(100, (int)(_engine.SystemPeak * 100)); }
-    private void ShowFailure(string message) { if (IsHandleCreated) BeginInvoke(() => { _status.Text = "Error"; _log.Info(message); }); }
+    private string ChooseFinalName(string saved)
+    {
+        using var dialog = new SaveRecordingDialog(Path.GetDirectoryName(saved)!, Path.GetFileNameWithoutExtension(saved), Path.GetExtension(saved));
+        if (dialog.ShowDialog(this) != DialogResult.OK) { _log.Info($"Name dialog cancelled; retaining recording at {saved}"); return saved; }
+        var target = RecordingNames.CreateUnique(dialog.Folder, dialog.FileStem, Path.GetExtension(saved)); if (string.Equals(target, saved, StringComparison.OrdinalIgnoreCase)) return saved;
+        try { File.Move(saved, target); return target; } catch (Exception ex) { _log.Error("Moving named recording", ex); ShowError("No se pudo guardar con el nuevo nombre", "La grabación original se ha conservado: " + saved); return saved; }
+    }
+    private void UpdateDisplay()
+    {
+        if (_engine is null) _monitor.Decay(); var mic = _engine?.MicrophonePeak ?? _monitor.MicrophonePeak; var system = _engine?.SystemPeak ?? _monitor.SystemPeak; _micLevel.Value = Math.Min(100, (int)(mic * 100)); _systemLevel.Value = Math.Min(100, (int)(system * 100)); if (_engine is not null) _duration.Text = (DateTime.Now - _started).ToString(@"hh\:mm\:ss");
+    }
+    private string CurrentFolder() => RecordingNames.ResolveFolder(_baseDirectory, _settings.RecordingsFolder);
+    private void OpenFile() { if (_file.Tag is string path && File.Exists(path)) Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true }); }
     private static void OpenFolder(string folder) { Directory.CreateDirectory(folder); Process.Start(new ProcessStartInfo { FileName = folder, UseShellExecute = true }); }
-    protected override void Dispose(bool disposing) { if (disposing) { _engine?.Dispose(); _devices.Dispose(); _timer.Dispose(); } base.Dispose(disposing); }
+    private void TrySaveSettings() { try { _settingsStore.Save(_settings); } catch (Exception ex) { _log.Error("Saving settings", ex); ShowError("No se pudo guardar la configuración", ex.Message); } }
+    private void SaveWindowSettings() { if (WindowState == FormWindowState.Normal) { _settings.WindowX = Location.X; _settings.WindowY = Location.Y; _settings.WindowWidth = Width; _settings.WindowHeight = Height; } _settings.WindowMaximized = WindowState == FormWindowState.Maximized; TrySaveSettings(); }
+    private void ShowWarning(string message) { if (IsHandleCreated) BeginInvoke(() => { _log.Info(message); _status.Text = "Advertencia: " + message; }); }
+    private void ShowFailure(string message) { if (IsHandleCreated) BeginInvoke(() => { _status.Text = "Error de dispositivo"; _log.Info(message); }); }
+    private void ShowError(string title, string message) => MessageBox.Show(message, title, MessageBoxButtons.OK, MessageBoxIcon.Error);
+    protected override void Dispose(bool disposing) { if (disposing) { _engine?.Dispose(); _monitor.Dispose(); _devices.Dispose(); _timer.Dispose(); } base.Dispose(disposing); }
 }
 
 public sealed class SettingsForm : Form
 {
-    private readonly ComboBox _render = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 390 }, _mic = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 390 }, _format = new() { DropDownStyle = ComboBoxStyle.DropDownList };
-    private readonly NumericUpDown _micGain = new() { Minimum = 0, Maximum = 150, DecimalPlaces = 0 }, _systemGain = new() { Minimum = 0, Maximum = 150, DecimalPlaces = 0 };
+    private readonly ComboBox _render = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill }, _mic = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill }, _format = new() { DropDownStyle = ComboBoxStyle.DropDownList, Dock = DockStyle.Fill };
+    private readonly TextBox _folder = new() { Dock = DockStyle.Fill }; private readonly NumericUpDown _micGain = new() { Minimum = 0, Maximum = 150 }, _systemGain = new() { Minimum = 0, Maximum = 150 }; private readonly CheckBox _ask = new() { Text = "Preguntar nombre y ubicación al detener", AutoSize = true };
     public AppSettings Settings { get; private set; }
-    public SettingsForm(DeviceService devices, AppSettings current)
+    public SettingsForm(DeviceService devices, AppSettings current, string baseDirectory)
     {
-        Settings = current; Text = "Configuración"; ClientSize = new Size(510, 230); StartPosition = FormStartPosition.CenterParent; var p = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(12), ColumnCount = 2 };
-        void Add(string label, Control control) { p.Controls.Add(new Label { Text = label, AutoSize = true }, 0, p.RowCount); p.Controls.Add(control, 1, p.RowCount++); }
-        _render.DataSource = devices.RenderDevices(); _render.DisplayMember = nameof(AudioDevice.Name); _render.ValueMember = nameof(AudioDevice.Id); _render.SelectedValue = current.RenderDeviceId;
-        _mic.DataSource = devices.CaptureDevices(); _mic.DisplayMember = nameof(AudioDevice.Name); _mic.ValueMember = nameof(AudioDevice.Id); _mic.SelectedValue = current.CaptureDeviceId;
-        _format.Items.AddRange(["MP3", "WAV"]); _format.SelectedItem = current.OutputFormat; _micGain.Value = (decimal)(current.MicrophoneGain * 100); _systemGain.Value = (decimal)(current.SystemGain * 100);
-        Add("Salida (loopback)", _render); Add("Micrófono", _mic); Add("Formato", _format); Add("Ganancia micrófono (%)", _micGain); Add("Ganancia sistema (%)", _systemGain);
-        var ok = new Button { Text = "Guardar", DialogResult = DialogResult.OK }; p.Controls.Add(ok, 1, p.RowCount); AcceptButton = ok; Controls.Add(p);
-        FormClosing += (_, e) => { if (DialogResult != DialogResult.OK) return; if (_render.SelectedItem is not AudioDevice r || _mic.SelectedItem is not AudioDevice m) { e.Cancel = true; return; } Settings = new AppSettings { RenderDeviceId = r.Id, CaptureDeviceId = m.Id, RecordingsFolder = current.RecordingsFolder, OutputFormat = _format.SelectedItem?.ToString() ?? "MP3", MicrophoneGain = (float)_micGain.Value / 100, SystemGain = (float)_systemGain.Value / 100 }; };
+        Settings = current; Text = "Configuración"; MinimumSize = new Size(560, 360); Size = new Size(700, 420); StartPosition = FormStartPosition.CenterParent; AutoScaleMode = AutoScaleMode.Dpi;
+        var p = new TableLayoutPanel { Dock = DockStyle.Top, AutoSize = true, Padding = new Padding(16), ColumnCount = 2 }; p.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        void Add(string label, Control control) { var row = p.RowCount; p.Controls.Add(new Label { Text = label, AutoSize = true, Anchor = AnchorStyles.Left, Margin = new Padding(0, 7, 16, 7) }, 0, row); control.Margin = new Padding(0, 7, 0, 7); p.Controls.Add(control, 1, row); }
+        var renders = devices.RenderDevices(); var microphones = devices.CaptureDevices(); _render.DataSource = renders; _render.DisplayMember = nameof(AudioDevice.Name); _mic.DataSource = microphones; _mic.DisplayMember = nameof(AudioDevice.Name);
+        _render.SelectedItem = DeviceSelection.Resolve(renders, current.RenderDeviceId, current.RenderDeviceName, d => new(d.Id, d.Name)); _mic.SelectedItem = DeviceSelection.Resolve(microphones, current.CaptureDeviceId, current.CaptureDeviceName, d => new(d.Id, d.Name));
+        _format.Items.AddRange(["MP3", "WAV"]); _format.SelectedItem = current.OutputFormat; _micGain.Value = (decimal)(current.MicrophoneGain * 100); _systemGain.Value = (decimal)(current.SystemGain * 100); _folder.Text = current.RecordingsFolder; _ask.Checked = current.AskForNameOnStop;
+        var folderRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false }; var browse = new Button { Text = "Examinar…", AutoSize = true }; var reset = new Button { Text = "Restablecer", AutoSize = true }; folderRow.Controls.AddRange([_folder, browse, reset]); _folder.Width = 360;
+        browse.Click += (_, _) => { using var picker = new FolderBrowserDialog { Description = "Elija la carpeta de grabaciones", InitialDirectory = RecordingNames.ResolveFolder(baseDirectory, _folder.Text) }; if (picker.ShowDialog(this) == DialogResult.OK) _folder.Text = picker.SelectedPath; }; reset.Click += (_, _) => _folder.Text = "Recordings";
+        Add("Salida (loopback)", _render); Add("Micrófono", _mic); Add("Formato", _format); Add("Carpeta de destino", folderRow); Add("Ganancia micrófono (%)", _micGain); Add("Ganancia sistema (%)", _systemGain); Add("", _ask);
+        var ok = new Button { Text = "Guardar", DialogResult = DialogResult.OK, AutoSize = true }; var buttons = new FlowLayoutPanel { AutoSize = true }; buttons.Controls.Add(ok); Add("", buttons); AcceptButton = ok;
+        var scroll = new Panel { Dock = DockStyle.Fill, AutoScroll = true }; scroll.Controls.Add(p); Controls.Add(scroll);
+        FormClosing += (_, e) => { if (DialogResult != DialogResult.OK) return; if (_render.SelectedItem is not AudioDevice r || _mic.SelectedItem is not AudioDevice m || string.IsNullOrWhiteSpace(_folder.Text)) { e.Cancel = true; MessageBox.Show("Seleccione ambos dispositivos y una carpeta válida.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; } try { Directory.CreateDirectory(RecordingNames.ResolveFolder(baseDirectory, _folder.Text)); } catch (Exception ex) { e.Cancel = true; MessageBox.Show("No se puede crear la carpeta seleccionada: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); return; } Settings = new AppSettings { RenderDeviceId = r.Id, RenderDeviceName = r.Name, CaptureDeviceId = m.Id, CaptureDeviceName = m.Name, RecordingsFolder = _folder.Text.Trim(), OutputFormat = _format.SelectedItem?.ToString() ?? "MP3", MicrophoneGain = (float)_micGain.Value / 100, SystemGain = (float)_systemGain.Value / 100, AskForNameOnStop = _ask.Checked, WindowX = current.WindowX, WindowY = current.WindowY, WindowWidth = current.WindowWidth, WindowHeight = current.WindowHeight, WindowMaximized = current.WindowMaximized }; };
+    }
+}
+
+public sealed class SaveRecordingDialog : Form
+{
+    private readonly TextBox _folder = new() { Dock = DockStyle.Fill }; private readonly TextBox _name = new() { Dock = DockStyle.Fill };
+    public string Folder => _folder.Text.Trim(); public string FileStem => RecordingNames.SanitizeStem(_name.Text);
+    public SaveRecordingDialog(string folder, string suggestedName, string extension)
+    {
+        Text = "Guardar grabación"; MinimumSize = new Size(560, 210); Size = new Size(680, 240); StartPosition = FormStartPosition.CenterParent; AutoScaleMode = AutoScaleMode.Dpi; var p = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2 }; p.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize)); p.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        _folder.Text = folder; _name.Text = suggestedName; var browse = new Button { Text = "Examinar…", AutoSize = true }; browse.Click += (_, _) => { using var picker = new FolderBrowserDialog { Description = "Elija la carpeta de destino", InitialDirectory = _folder.Text }; if (picker.ShowDialog(this) == DialogResult.OK) _folder.Text = picker.SelectedPath; };
+        void Add(string text, Control control) { p.Controls.Add(new Label { Text = text, AutoSize = true, Anchor = AnchorStyles.Left }, 0, p.RowCount); p.Controls.Add(control, 1, p.RowCount++); }
+        var folderRow = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, WrapContents = false }; folderRow.Controls.AddRange([_folder, browse]); _folder.Width = 420; Add("Carpeta", folderRow); Add("Nombre", _name); Add("Extensión", new Label { Text = extension, AutoSize = true }); var ok = new Button { Text = "Guardar", DialogResult = DialogResult.OK, AutoSize = true }; var cancel = new Button { Text = "Conservar actual", DialogResult = DialogResult.Cancel, AutoSize = true }; var actions = new FlowLayoutPanel { AutoSize = true }; actions.Controls.AddRange([ok, cancel]); Add("", actions); AcceptButton = ok; CancelButton = cancel; Controls.Add(p);
+        FormClosing += (_, e) => { if (DialogResult != DialogResult.OK) return; if (string.IsNullOrWhiteSpace(_name.Text) || string.IsNullOrWhiteSpace(_folder.Text)) { e.Cancel = true; MessageBox.Show("Indique un nombre y una carpeta.", Text, MessageBoxButtons.OK, MessageBoxIcon.Warning); return; } try { Directory.CreateDirectory(Folder); } catch (Exception ex) { e.Cancel = true; MessageBox.Show("No se puede usar esa carpeta: " + ex.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error); } };
     }
 }

@@ -16,6 +16,39 @@ public sealed class DeviceService : IDisposable
     public void Dispose() => _enumerator.Dispose();
 }
 
+/// <summary>Low-cost, disk-free preflight metering. It owns its captures and is stopped before recording begins.</summary>
+public sealed class AudioMonitor : IDisposable
+{
+    private WasapiLoopbackCapture? _loopback; private WasapiCapture? _microphone; private readonly AppLogger _log;
+    public float MicrophonePeak { get; private set; } public float SystemPeak { get; private set; }
+    public event Action<string>? Failed;
+    public AudioMonitor(AppLogger log) => _log = log;
+    public void Start(AudioDevice render, AudioDevice microphone)
+    {
+        Dispose();
+        try
+        {
+            var loopback = _loopback = new WasapiLoopbackCapture(render.Device); var mic = _microphone = new WasapiCapture(microphone.Device);
+            loopback.DataAvailable += (_, e) => SystemPeak = Math.Max(SystemPeak * .82f, RawPeak(loopback.WaveFormat, e.Buffer, e.BytesRecorded));
+            mic.DataAvailable += (_, e) => MicrophonePeak = Math.Max(MicrophonePeak * .82f, RawPeak(mic.WaveFormat, e.Buffer, e.BytesRecorded));
+            loopback.RecordingStopped += (_, e) => Stopped("salida", e.Exception); mic.RecordingStopped += (_, e) => Stopped("micrófono", e.Exception);
+            loopback.StartRecording(); mic.StartRecording(); _log.Info($"Preflight monitoring started: render={render.Name}; microphone={microphone.Name}");
+        }
+        catch (Exception ex) { _log.Error("Unable to start preflight monitoring", ex); Dispose(); Failed?.Invoke("No se pudo monitorizar los dispositivos seleccionados."); }
+    }
+    private void Stopped(string source, Exception? error) { if (error is not null) { _log.Error($"Monitor {source} stopped", error); Failed?.Invoke($"La monitorización de {source} se ha detenido."); } }
+    public void Decay() { MicrophonePeak *= .72f; SystemPeak *= .72f; }
+    private static float RawPeak(WaveFormat format, byte[] bytes, int count)
+    {
+        var peak = 0f;
+        if (format.Encoding == WaveFormatEncoding.IeeeFloat && format.BitsPerSample == 32) for (var i = 0; i + 3 < count; i += 4) peak = Math.Max(peak, Math.Abs(BitConverter.ToSingle(bytes, i)));
+        else if (format.BitsPerSample == 16) for (var i = 0; i + 1 < count; i += 2) peak = Math.Max(peak, Math.Abs(BitConverter.ToInt16(bytes, i) / 32768f));
+        else if (format.BitsPerSample == 32) for (var i = 0; i + 3 < count; i += 4) peak = Math.Max(peak, Math.Abs(BitConverter.ToInt32(bytes, i) / 2147483648f));
+        return peak;
+    }
+    public void Dispose() { try { _loopback?.StopRecording(); _microphone?.StopRecording(); } catch (Exception ex) { _log.Error("Stopping monitor", ex); } _loopback?.Dispose(); _microphone?.Dispose(); _loopback = null; _microphone = null; MicrophonePeak = 0; SystemPeak = 0; }
+}
+
 public sealed class RecordingEngine : IDisposable
 {
     public const int SampleRate = 48000;
