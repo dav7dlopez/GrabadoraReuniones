@@ -72,7 +72,7 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
                 if (!match.Success || !int.TryParse(match.Groups["percent"].Value, out var percent) || percent <= lastPercent) continue;
                 lastPercent = Math.Clamp(percent, 0, 100);
                 var fraction = lastPercent / 100d;
-                var remaining = fraction > .01 ? TimeSpan.FromSeconds(Math.Max(0, stopwatch.Elapsed.TotalSeconds / fraction - stopwatch.Elapsed.TotalSeconds)) : null;
+                TimeSpan? remaining = fraction > .01 ? TimeSpan.FromSeconds(Math.Max(0, stopwatch.Elapsed.TotalSeconds / fraction - stopwatch.Elapsed.TotalSeconds)) : null;
                 progress.Report(new("Transcribiendo localmente", lastPercent, TimeSpan.FromSeconds(duration.TotalSeconds * fraction), remaining));
             }
         }, cancellationToken);
