@@ -39,4 +39,9 @@ public sealed class CoreTests
     {
         var dir = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N")); try { var store = new SettingsStore(dir); store.Save(new AppSettings { AskForNameOnStop = false, RecordingsFolder = "D:\\Audio" }); var loaded = store.Load(); Assert.False(loaded.AskForNameOnStop); Assert.Equal("D:\\Audio", loaded.RecordingsFolder); } finally { Directory.Delete(dir, true); }
     }
+    [Fact] public void Speech_mp3_profile_uses_a_conservative_96_kbps_bitrate()
+    {
+        Assert.Equal(96_000, Mp3SpeechProfile.Bitrate);
+        Assert.Contains("96", Mp3SpeechProfile.Description);
+    }
 }

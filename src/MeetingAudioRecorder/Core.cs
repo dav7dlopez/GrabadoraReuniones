@@ -84,3 +84,10 @@ public static class AudioMath
     public static float[] MonoToStereo(ReadOnlySpan<float> mono) { var stereo = new float[mono.Length * 2]; for (var i = 0; i < mono.Length; i++) { stereo[i * 2] = mono[i]; stereo[i * 2 + 1] = mono[i]; } return stereo; }
     public static float[] ResampleLinear(ReadOnlySpan<float> source, int inputRate, int outputRate) { if (source.IsEmpty || inputRate <= 0 || outputRate <= 0) return []; var count = Math.Max(1, (int)Math.Round(source.Length * (double)outputRate / inputRate)); var output = new float[count]; for (var i = 0; i < count; i++) { var at = i * (double)inputRate / outputRate; var left = Math.Min((int)at, source.Length - 1); var right = Math.Min(left + 1, source.Length - 1); output[i] = (float)(source[left] + (source[right] - source[left]) * (at - left)); } return output; }
 }
+
+/// <summary>Conservative speech profile for clear meetings and reliable transcription.</summary>
+public static class Mp3SpeechProfile
+{
+    public const int Bitrate = 96_000;
+    public const string Description = "Voz nítida: mono, 96 kbps";
+}

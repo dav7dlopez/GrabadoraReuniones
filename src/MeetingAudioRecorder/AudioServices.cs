@@ -127,7 +127,13 @@ public sealed class RecordingEngine : IDisposable
             try
             {
                 using var reader = new WaveFileReader(_temporaryPath);
-                MediaFoundationEncoder.EncodeToMp3(reader, finalPath);
+                // The internal WAV remains stereo for the capture/mix pipeline. Meetings are
+                // voice-first, so the final MP3 is downmixed once and encoded at a conservative
+                // 96 kbps rather than encoding the same speech information twice in stereo.
+                var samples = new WaveToSampleProvider(reader);
+                var mono = new StereoToMonoSampleProvider(samples) { LeftVolume = .5f, RightVolume = .5f };
+                var pcmMono = new SampleToWaveProvider16(mono);
+                MediaFoundationEncoder.EncodeToMp3(pcmMono, finalPath, Mp3SpeechProfile.Bitrate);
                 using var verification = new AudioFileReader(finalPath);
                 if (new FileInfo(finalPath).Length > 1024 && verification.TotalTime > TimeSpan.Zero) result = finalPath;
             }
@@ -136,7 +142,7 @@ public sealed class RecordingEngine : IDisposable
         if (result == _temporaryPath && !finalPath.EndsWith(".wav", StringComparison.OrdinalIgnoreCase)) finalPath = Path.ChangeExtension(finalPath, ".wav");
         if (result == _temporaryPath) { File.Move(_temporaryPath, finalPath, true); result = finalPath; }
         else File.Delete(_temporaryPath);
-        _log.Info($"Saved: {result}"); DisposeResources(); return result;
+        _log.Info($"Saved: {result}; MP3 profile={(outputFormat.Equals("MP3", StringComparison.OrdinalIgnoreCase) ? Mp3SpeechProfile.Description : "WAV")}"); DisposeResources(); return result;
     }
     private void StopCaptures() { try { _loopback?.StopRecording(); } catch (Exception ex) { _log.Error("Stopping loopback", ex); } try { _mic?.StopRecording(); } catch (Exception ex) { _log.Error("Stopping microphone", ex); } }
     private void CaptureStopped(string source, Exception? error) { if (error is not null) { _log.Error($"{source} stopped", error); Failed?.Invoke($"El dispositivo de {source} se ha detenido. Finalice para conservar el audio."); } }

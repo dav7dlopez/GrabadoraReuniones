@@ -1,6 +1,6 @@
 # Meeting Audio Recorder 1.1.0
 
-Grabadora local y portable para Windows 11: mezcla el micrófono elegido y el audio reproducido por el dispositivo de salida elegido (WASAPI loopback) en un único archivo. No se conecta a Teams ni a Internet.
+Grabadora local y portable para Windows 11: mezcla el micrófono elegido y el audio reproducido por el dispositivo de salida elegido (WASAPI loopback) en un único archivo. No se conecta a Teams ni a Internet. Para MP3 utiliza un perfil de voz nítida: mono a 96 kbps, pensado para reducir sustancialmente el tamaño sin comprometer la inteligibilidad ni la transcripción.
 
 ## Uso (una página)
 
