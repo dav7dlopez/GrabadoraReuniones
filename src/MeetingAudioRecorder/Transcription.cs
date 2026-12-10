@@ -56,7 +56,7 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
         process.StartInfo.ArgumentList.Add("-f"); process.StartInfo.ArgumentList.Add(wav);
         process.StartInfo.ArgumentList.Add("-l"); process.StartInfo.ArgumentList.Add("es");
         process.StartInfo.ArgumentList.Add("-t"); process.StartInfo.ArgumentList.Add("2");
-        process.StartInfo.ArgumentList.Add("-pp"); // Whisper reports genuine compute progress every 5%.
+        process.StartInfo.ArgumentList.Add("--print-progress"); // Whisper reports genuine compute progress every 5%.
         if (!process.Start()) throw new InvalidOperationException("No se pudo iniciar el motor local de transcripción.");
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception ex) { _log.Info($"No se pudo reducir la prioridad del transcriptor: {ex.Message}"); }
         using var registration = cancellationToken.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } });
@@ -68,6 +68,7 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
                 var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
                 if (line is null) break;
                 error.AppendLine(line);
+                _log.Info($"Whisper: {line}");
                 var match = EngineProgress.Match(line);
                 if (!match.Success || !int.TryParse(match.Groups["percent"].Value, out var percent) || percent <= lastPercent) continue;
                 lastPercent = Math.Clamp(percent, 0, 100);
@@ -86,7 +87,12 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
             lines.Add($"[{match.Groups["from"].Value[..8]}] {match.Groups["text"].Value.Trim()}");
             if (!TimeSpan.TryParse(match.Groups["to"].Value, out var completed) || duration <= TimeSpan.Zero) continue;
             var fraction = Math.Clamp(completed.TotalSeconds / duration.TotalSeconds, 0, 1);
-            if (lastPercent == 0) progress.Report(new("Transcribiendo localmente", (int)Math.Floor(fraction * 100), completed, null));
+            if (lastPercent == 0)
+            {
+                // A completed segment is real information, but not a smooth percentage.
+                // Keep the bar indeterminate until the engine exposes its own progress events.
+                progress.Report(new($"Transcribiendo bloque de audio hasta {completed:hh\\:mm\\:ss}", null, completed, null));
+            }
         }
         await errorTask.ConfigureAwait(false);
         await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
