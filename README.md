@@ -1,13 +1,14 @@
-# Meeting Audio Recorder 1.1.0
+# Meeting Audio Recorder 2.0.0
 
 Grabadora local y portable para Windows 11: mezcla el micrófono elegido y el audio reproducido por el dispositivo de salida elegido (WASAPI loopback) en un único archivo. No se conecta a Teams ni a Internet. Para MP3 utiliza un perfil de voz nítida: mono a 96 kbps, pensado para reducir sustancialmente el tamaño sin comprometer la inteligibilidad ni la transcripción.
 
 ## Uso (una página)
 
-1. Descargue y descomprima `MeetingAudioRecorder-1.1.0-win-x64-portable.zip` en una carpeta donde tenga permiso de escritura.
+1. Descargue y descomprima `MeetingAudioRecorder-2.0.0-win-x64-portable.zip` en una carpeta donde tenga permiso de escritura.
 2. Abra `MeetingAudioRecorder.exe`. En **Configuración**, elija como salida el endpoint de sus auriculares USB (por ejemplo, *Plantronics/Poly Blackwire 3225 Series*) y como micrófono su entrada correspondiente. Seleccione MP3 (recomendado) o WAV y la carpeta de destino.
 3. Al abrir, las dos barras monitorizan los dispositivos sin grabar ni generar eco. Compruebe que reaccionan al hablar y reproducir audio.
 4. Inicie la grabación para la reunión y pulse **Detener** al terminar. Puede confirmar un nombre y ubicación; si cancela ese diálogo se conserva la grabación con su nombre automático.
+5. Para transcribir una reunión ya guardada, pulse **Transcribir…**, seleccione un MP3 de la carpeta de grabaciones configurada y pulse **Iniciar transcripción**. La ventana muestra el porcentaje, el audio procesado y una estimación de tiempo restante. El resultado Markdown se guarda junto a la carpeta de grabaciones, en `Transcripciones/`.
 
 La aplicación guarda la configuración de dispositivos por ID y nombre de respaldo, formato, ganancias, carpeta, preferencia de guardado y tamaño de ventana en `data/settings.json`. Si el archivo se corrompe se conserva una copia `.bak` y se cargan valores seguros. Las grabaciones se guardan por defecto en `Recordings/` y los registros técnicos rotatorios en `logs/`, todo junto al ejecutable. No requiere instalación, privilegios de administrador, .NET, drivers virtuales ni registro de Windows.
 
@@ -21,9 +22,15 @@ WASAPI capture (micrófono)┘
 
 Los callbacks nunca escriben al disco: colocan datos en búferes. Un escritor de reloj fijo incorpora silencio cuando un origen no entrega datos; así el archivo progresa incluso durante silencios. Se convierten frecuencia y canales antes de la mezcla. El WAV temporal se mantiene hasta que el MP3 se haya creado correctamente; si Media Foundation no puede codificar MP3 se conserva un WAV válido.
 
+## Transcripción local
+
+El portable incorpora `whisper.cpp` y el modelo multilingüe cuantizado `ggml-small-q5_1` (aprox. 181 MiB). La transcripción no usa cuentas, Internet, APIs ni servicios externos durante su ejecución. Antes de transcribir se crea un WAV temporal mono de 16 kHz, que se borra al finalizar o cancelar; el MP3 original nunca se modifica.
+
+La ventana de transcripción es independiente de la grabadora. El motor se inicia con prioridad baja y dos hilos de CPU para que se pueda iniciar otra grabación mientras se transcribe. Esto protege la captura de audio, aunque la transcripción tardará más si el equipo está grabando simultáneamente. El progreso se calcula con las marcas temporales realmente emitidas por el motor; durante la preparación inicial se muestra una barra indeterminada.
+
 ## Pruebas y validación
 
-`dotnet test MeetingAudioRecorder.sln -c Release` ejecuta pruebas de mezcla, silencio, ganancia/limitación, nombres y configuración. La acción de GitHub restaura, compila, prueba, publica `win-x64` autocontenido, crea el ZIP, calcula SHA-256 y lo adjunta a los artifacts; con una etiqueta `v*` también lo adjunta a la Release.
+`dotnet test MeetingAudioRecorder.sln -c Release` ejecuta pruebas de mezcla, silencio, ganancia/limitación, nombres y configuración. La acción de GitHub restaura, compila, prueba, compila localmente el motor `whisper.cpp`, descarga el modelo incluido, publica `win-x64` autocontenido, crea el ZIP, calcula SHA-256 y lo adjunta a los artifacts; con una etiqueta `v*` también lo adjunta a la Release.
 
 Pruebas manuales obligatorias en Windows 11: (1) YouTube + voz 30 s; (2) llamada de Teams; (3) solo micrófono; (4) solo salida; (5) sesión larga; (6) desconexión USB. Consulte que ambas barras reaccionen antes de la primera reunión.
 
@@ -31,5 +38,7 @@ Pruebas manuales obligatorias en Windows 11: (1) YouTube + voz 30 s; (2) llamada
 
 - Solo Windows 10/11 x64; requiere que Windows exponga WASAPI y que el endpoint no esté bloqueado por una política corporativa.
 - El modo MP3 utiliza Media Foundation incluida en Windows. Si no está disponible, se conserva WAV.
+- La transcripción está optimizada para reuniones en español, pero puede equivocarse en nombres propios, siglas, solapamientos de voces y audio deficiente. No identifica con fiabilidad a cada interlocutor.
+- La primera versión de transcripción usa CPU para maximizar compatibilidad; no depende de GPU, NPU ni controladores adicionales.
 - No se han validado aquí dispositivos Plantronics físicos ni el ejecutable final: esta máquina no dispone de Windows ni del SDK .NET. La acción de Windows genera el artifact verificable.
 - La grabación puede estar sujeta a políticas internas o legislación; obtenga el consentimiento necesario.

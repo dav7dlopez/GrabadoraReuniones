@@ -44,4 +44,15 @@ public sealed class CoreTests
         Assert.Equal(96_000, Mp3SpeechProfile.Bitrate);
         Assert.Contains("96", Mp3SpeechProfile.Description);
     }
+    [Fact] public void Transcriptions_are_siblings_of_the_recordings_folder()
+    {
+        var recordings = Path.Combine(Path.GetTempPath(), "MeetingAudioRecorder", "Recordings");
+        Assert.Equal(Path.Combine(Path.GetTempPath(), "MeetingAudioRecorder", "Transcripciones"), TranscriptionPaths.ResolveFolder(recordings));
+    }
+    [Fact] public void Only_files_inside_configured_recordings_are_accepted_for_transcription()
+    {
+        var recordings = Path.Combine(Path.GetTempPath(), "MeetingAudioRecorder", "Recordings");
+        Assert.True(TranscriptionPaths.IsInsideRecordings(Path.Combine(recordings, "Reunion.mp3"), recordings));
+        Assert.False(TranscriptionPaths.IsInsideRecordings(Path.Combine(Path.GetTempPath(), "elsewhere.mp3"), recordings));
+    }
 }
