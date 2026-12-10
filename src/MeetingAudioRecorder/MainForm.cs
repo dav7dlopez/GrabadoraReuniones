@@ -13,7 +13,7 @@ public sealed class MainForm : Form
     public MainForm(string baseDirectory)
     {
         _baseDirectory = baseDirectory; _log = new(baseDirectory); _settingsStore = new(baseDirectory); _settingsStore.Warning += ShowWarning; _settings = _settingsStore.Load(); _monitor = new(_log); _monitor.Failed += ShowFailure;
-        Text = "Meeting Audio Recorder 2.0.0"; MinimumSize = new Size(620, 430); Size = new Size(Math.Max(_settings.WindowWidth, 680), Math.Max(_settings.WindowHeight, 470)); StartPosition = _settings.WindowX >= 0 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
+        Text = "Meeting Audio Recorder 2.0.1"; MinimumSize = new Size(620, 430); Size = new Size(Math.Max(_settings.WindowWidth, 680), Math.Max(_settings.WindowHeight, 470)); StartPosition = _settings.WindowX >= 0 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
         if (_settings.WindowX >= 0) Location = new Point(_settings.WindowX, _settings.WindowY); if (_settings.WindowMaximized) WindowState = FormWindowState.Maximized;
         AutoScaleMode = AutoScaleMode.Dpi;
         var configuration = new Button { Text = "Configuración", AutoSize = true }; var transcribe = new Button { Text = "Transcribir…", AutoSize = true }; var recordings = new LinkLabel { Text = "Abrir grabaciones", AutoSize = true }; var transcripts = new LinkLabel { Text = "Abrir transcripciones", AutoSize = true }; var logs = new LinkLabel { Text = "Abrir logs", AutoSize = true }; var openFile = new LinkLabel { Text = "Abrir archivo", AutoSize = true };
@@ -34,7 +34,7 @@ public sealed class MainForm : Form
         new ToolTip().SetToolTip(_start, "Comienza a mezclar micrófono y audio de salida en un archivo local."); new ToolTip().SetToolTip(configuration, "Seleccione dispositivos, carpeta, formato y ganancias."); new ToolTip().SetToolTip(_micLevel, "Nivel de entrada antes de aplicar la ganancia.");
         _start.Click += (_, _) => Start(); _stop.Click += async (_, _) => await StopAsync(); configuration.Click += (_, _) => Configure(); transcribe.Click += (_, _) => OpenTranscription(); recordings.Click += (_, _) => OpenFolder(CurrentFolder()); transcripts.Click += (_, _) => OpenFolder(TranscriptionPaths.ResolveFolder(CurrentFolder())); logs.Click += (_, _) => OpenFolder(Path.Combine(_baseDirectory, "logs")); openFile.Click += (_, _) => OpenFile(); _timer.Tick += (_, _) => UpdateDisplay();
         FormClosing += async (_, e) => { if (_engine is not null) { e.Cancel = true; if (MessageBox.Show("Hay una grabación en curso. ¿Desea detenerla y cerrar?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) { await StopAsync(); Close(); } return; } SaveWindowSettings(); };
-        _timer.Start(); StartMonitoring(); _log.Info($"Meeting Audio Recorder 2.0.0 started; OS={Environment.OSVersion}");
+        _timer.Start(); StartMonitoring(); _log.Info($"Meeting Audio Recorder 2.0.1 started; OS={Environment.OSVersion}");
     }
     private static TableLayoutPanel CreateLevelRow(ProgressBar level)
     {

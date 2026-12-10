@@ -20,7 +20,7 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
         if (!File.Exists(sourcePath)) throw new FileNotFoundException("No se encontró el archivo de audio.", sourcePath);
         var executable = Path.Combine(_baseDirectory, "transcriber", "whisper-cli.exe");
         var model = Path.Combine(_baseDirectory, "transcriber", "models", "ggml-small-q5_1.bin");
-        if (!File.Exists(executable) || !File.Exists(model)) throw new InvalidOperationException("No está instalado el motor local de transcripción. Descargue de nuevo el portable completo de la versión 2.0.0.");
+        if (!File.Exists(executable) || !File.Exists(model)) throw new InvalidOperationException("No está instalado el motor local de transcripción. Descargue de nuevo el portable completo de la versión 2.0.1.");
 
         var transcriptFolder = TranscriptionPaths.ResolveFolder(recordingsFolder);
         Directory.CreateDirectory(transcriptFolder);
@@ -69,7 +69,7 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
 
     private async Task<List<string>> RunWhisperAsync(string executable, string model, string wav, TimeSpan duration, IProgress<TranscriptionProgress> progress, CancellationToken cancellationToken)
     {
-        using var process = new Process { StartInfo = new ProcessStartInfo { FileName = executable, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true } };
+        using var process = new Process { StartInfo = new ProcessStartInfo { FileName = executable, WorkingDirectory = Path.GetDirectoryName(executable)!, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true } };
         process.StartInfo.ArgumentList.Add("-m"); process.StartInfo.ArgumentList.Add(model);
         process.StartInfo.ArgumentList.Add("-f"); process.StartInfo.ArgumentList.Add(wav);
         process.StartInfo.ArgumentList.Add("-l"); process.StartInfo.ArgumentList.Add("es");
@@ -95,7 +95,7 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
         var error = await errorTask.ConfigureAwait(false);
         await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (process.ExitCode != 0) throw new InvalidOperationException("El motor local de transcripción no pudo completar el audio." + (string.IsNullOrWhiteSpace(error) ? string.Empty : " " + error.Trim()));
+        if (process.ExitCode != 0) throw new InvalidOperationException($"El motor local de transcripción no pudo completar el audio (código {process.ExitCode})." + (string.IsNullOrWhiteSpace(error) ? string.Empty : " " + error.Trim()));
         if (lines.Count == 0) _log.Info("Whisper completed without timestamped speech segments.");
         return lines;
     }
