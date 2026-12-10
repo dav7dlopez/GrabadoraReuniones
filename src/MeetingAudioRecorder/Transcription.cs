@@ -79,16 +79,17 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
         using var registration = cancellationToken.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } });
         var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
         var lines = new List<string>(); var stopwatch = Stopwatch.StartNew();
-        while (!process.StandardOutput.EndOfStream)
+        while (true)
         {
             var output = await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (output is null) break;
             if (string.IsNullOrWhiteSpace(output)) continue;
             var match = Segment.Match(output);
             if (!match.Success) continue;
             lines.Add($"[{match.Groups["from"].Value[..8]}] {match.Groups["text"].Value.Trim()}");
             if (!TimeSpan.TryParse(match.Groups["to"].Value, out var completed) || duration <= TimeSpan.Zero) continue;
             var fraction = Math.Clamp(completed.TotalSeconds / duration.TotalSeconds, 0, 1);
-            var remaining = fraction > .01 ? TimeSpan.FromSeconds(Math.Max(0, stopwatch.Elapsed.TotalSeconds / fraction - stopwatch.Elapsed.TotalSeconds)) : null;
+            TimeSpan? remaining = fraction > .01 ? TimeSpan.FromSeconds(Math.Max(0, stopwatch.Elapsed.TotalSeconds / fraction - stopwatch.Elapsed.TotalSeconds)) : null;
             progress.Report(new("Transcribiendo localmente", (int)Math.Floor(fraction * 100), completed, remaining));
         }
         var error = await errorTask.ConfigureAwait(false);
@@ -138,7 +139,7 @@ public sealed class TranscriptionForm : Form
         var note = new Label { Text = "La transcripción se procesa localmente y no bloquea la grabación. El modelo incluido usa recursos limitados para mantener la estabilidad.", AutoSize = true, Dock = DockStyle.Fill, ForeColor = Color.DimGray, MaximumSize = new Size(700, 0), Margin = new Padding(0, 10, 0, 6) }; root.Controls.Add(note, 0, 4); root.SetColumnSpan(note, 2);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, AutoSize = true, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(0, 8, 0, 0) }; actions.Controls.AddRange([_open, _cancel, _start]); root.Controls.Add(actions, 0, 5); root.SetColumnSpan(actions, 2); Controls.Add(root);
         _browse.Click += (_, _) => Browse(); _start.Click += async (_, _) => await StartAsync(); _cancel.Click += (_, _) => _cancellation?.Cancel(); _open.Click += (_, _) => { if (_transcript is not null) Process.Start(new ProcessStartInfo { FileName = _transcript, UseShellExecute = true }); };
-        FormClosing += Closing;
+        FormClosing += OnTranscriptionFormClosing;
     }
     private void Browse()
     {
@@ -171,7 +172,7 @@ public sealed class TranscriptionForm : Form
         _details.Text = $"{percent}% · {processed}{(processed.Length > 0 ? " · " : string.Empty)}{remaining}";
     }
     private void SetRunning(bool running) { _browse.Enabled = !running; _start.Enabled = !running && !string.IsNullOrWhiteSpace(_audio.Text); _cancel.Enabled = running; }
-    private void Closing(object? sender, FormClosingEventArgs e)
+    private void OnTranscriptionFormClosing(object? sender, FormClosingEventArgs e)
     {
         if (_cancellation is null) return;
         var answer = MessageBox.Show("Hay una transcripción en curso. ¿Desea cancelarla y cerrar esta ventana?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
