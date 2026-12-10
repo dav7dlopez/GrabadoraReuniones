@@ -10,6 +10,7 @@ public sealed record TranscriptionProgress(string Phase, int? Percent, TimeSpan?
 public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
 {
     private static readonly Regex Segment = new(@"^\s*\[(?<from>\d{2}:\d{2}:\d{2}\.\d{3})\s+-->\s+(?<to>\d{2}:\d{2}:\d{2}\.\d{3})\]\s*(?<text>.+)$", RegexOptions.Compiled);
+    private static readonly Regex EngineProgress = new(@"progress\s*=\s*(?<percent>\d+)%", RegexOptions.Compiled | RegexOptions.IgnoreCase);
     private readonly string _baseDirectory = baseDirectory;
     private readonly AppLogger _log = log;
 
@@ -50,16 +51,31 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
 
     private async Task<List<string>> RunWhisperAsync(string executable, string model, string wav, TimeSpan duration, IProgress<TranscriptionProgress> progress, CancellationToken cancellationToken)
     {
-        using var process = new Process { StartInfo = new ProcessStartInfo { FileName = executable, WorkingDirectory = Path.GetDirectoryName(executable)!, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, CreateNoWindow = true } };
+        using var process = new Process { StartInfo = new ProcessStartInfo { FileName = executable, WorkingDirectory = Path.GetDirectoryName(executable)!, UseShellExecute = false, RedirectStandardOutput = true, RedirectStandardError = true, StandardOutputEncoding = Encoding.UTF8, StandardErrorEncoding = Encoding.UTF8, CreateNoWindow = true } };
         process.StartInfo.ArgumentList.Add("-m"); process.StartInfo.ArgumentList.Add(model);
         process.StartInfo.ArgumentList.Add("-f"); process.StartInfo.ArgumentList.Add(wav);
         process.StartInfo.ArgumentList.Add("-l"); process.StartInfo.ArgumentList.Add("es");
         process.StartInfo.ArgumentList.Add("-t"); process.StartInfo.ArgumentList.Add("2");
+        process.StartInfo.ArgumentList.Add("-pp"); // Whisper reports genuine compute progress every 5%.
         if (!process.Start()) throw new InvalidOperationException("No se pudo iniciar el motor local de transcripción.");
         try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch (Exception ex) { _log.Info($"No se pudo reducir la prioridad del transcriptor: {ex.Message}"); }
         using var registration = cancellationToken.Register(() => { try { if (!process.HasExited) process.Kill(true); } catch (InvalidOperationException) { } });
-        var errorTask = process.StandardError.ReadToEndAsync(cancellationToken);
-        var lines = new List<string>(); var stopwatch = Stopwatch.StartNew();
+        var lines = new List<string>(); var stopwatch = Stopwatch.StartNew(); var error = new StringBuilder(); var lastPercent = 0;
+        var errorTask = Task.Run(async () =>
+        {
+            while (true)
+            {
+                var line = await process.StandardError.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+                if (line is null) break;
+                error.AppendLine(line);
+                var match = EngineProgress.Match(line);
+                if (!match.Success || !int.TryParse(match.Groups["percent"].Value, out var percent) || percent <= lastPercent) continue;
+                lastPercent = Math.Clamp(percent, 0, 100);
+                var fraction = lastPercent / 100d;
+                var remaining = fraction > .01 ? TimeSpan.FromSeconds(Math.Max(0, stopwatch.Elapsed.TotalSeconds / fraction - stopwatch.Elapsed.TotalSeconds)) : null;
+                progress.Report(new("Transcribiendo localmente", lastPercent, TimeSpan.FromSeconds(duration.TotalSeconds * fraction), remaining));
+            }
+        }, cancellationToken);
         while (true)
         {
             var output = await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false);
@@ -70,13 +86,12 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
             lines.Add($"[{match.Groups["from"].Value[..8]}] {match.Groups["text"].Value.Trim()}");
             if (!TimeSpan.TryParse(match.Groups["to"].Value, out var completed) || duration <= TimeSpan.Zero) continue;
             var fraction = Math.Clamp(completed.TotalSeconds / duration.TotalSeconds, 0, 1);
-            TimeSpan? remaining = fraction > .01 ? TimeSpan.FromSeconds(Math.Max(0, stopwatch.Elapsed.TotalSeconds / fraction - stopwatch.Elapsed.TotalSeconds)) : null;
-            progress.Report(new("Transcribiendo localmente", (int)Math.Floor(fraction * 100), completed, remaining));
+            if (lastPercent == 0) progress.Report(new("Transcribiendo localmente", (int)Math.Floor(fraction * 100), completed, null));
         }
-        var error = await errorTask.ConfigureAwait(false);
+        await errorTask.ConfigureAwait(false);
         await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
         cancellationToken.ThrowIfCancellationRequested();
-        if (process.ExitCode != 0) throw new InvalidOperationException($"El motor local de transcripción no pudo completar el audio (código {process.ExitCode})." + (string.IsNullOrWhiteSpace(error) ? string.Empty : " " + error.Trim()));
+        if (process.ExitCode != 0) throw new InvalidOperationException($"El motor local de transcripción no pudo completar el audio (código {process.ExitCode})." + (error.Length == 0 ? string.Empty : " " + error.ToString().Trim()));
         if (lines.Count == 0) _log.Info("Whisper completed without timestamped speech segments.");
         return lines;
     }
