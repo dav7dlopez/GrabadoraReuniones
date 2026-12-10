@@ -24,7 +24,7 @@ Los callbacks nunca escriben al disco: colocan datos en búferes. Un escritor de
 
 ## Transcripción local
 
-El portable incorpora `whisper.cpp` y el modelo multilingüe cuantizado `ggml-small-q5_1` (aprox. 181 MiB). El motor se compila con su runtime de Visual C++ estático y para CPU x64 genérica, sin AVX, AVX2 ni BMI2: no necesita instalar el redistribuible de Visual C++ y funciona también en procesadores antiguos. La transcripción no usa cuentas, Internet, APIs ni servicios externos durante su ejecución. Antes de transcribir se crea un WAV temporal mono de 16 kHz, que se borra al finalizar o cancelar; el MP3 original nunca se modifica.
+El portable incorpora `whisper.cpp` y el modelo multilingüe cuantizado `ggml-small-q5_1` (aprox. 181 MiB). El motor se compila con su runtime de Visual C++ estático y para CPU x64 genérica, sin AVX, AVX2 ni BMI2: no necesita instalar el redistribuible de Visual C++ y funciona también en procesadores antiguos. La transcripción procesa directamente el MP3 original con su decodificador local; el archivo nunca se modifica. No usa cuentas, Internet, APIs ni servicios externos durante su ejecución.
 
 La ventana de transcripción es independiente de la grabadora. El motor se inicia con prioridad baja y dos hilos de CPU para que se pueda iniciar otra grabación mientras se transcribe. Esto protege la captura de audio, aunque la transcripción tardará más si el equipo está grabando simultáneamente. El progreso se calcula con las marcas temporales realmente emitidas por el motor; durante la preparación inicial se muestra una barra indeterminada.
 

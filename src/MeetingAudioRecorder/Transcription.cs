@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 using NAudio.Wave;
-using NAudio.Wave.SampleProviders;
 
 namespace MeetingAudioRecorder;
 
@@ -25,15 +24,17 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
         var transcriptFolder = TranscriptionPaths.ResolveFolder(recordingsFolder);
         Directory.CreateDirectory(transcriptFolder);
         var finalPath = RecordingNames.CreateUnique(transcriptFolder, Path.GetFileNameWithoutExtension(sourcePath), ".md");
-        var temporaryWav = Path.Combine(Path.GetTempPath(), $"MeetingAudioRecorder-{Guid.NewGuid():N}.wav");
         var partialPath = finalPath + ".partial";
         try
         {
-            progress.Report(new("Preparando audio local", null, null, null));
-            var duration = await Task.Run(() => PrepareWave(sourcePath, temporaryWav, cancellationToken), cancellationToken).ConfigureAwait(false);
+            progress.Report(new("Analizando audio local", null, null, null));
+            TimeSpan duration;
+            using (var reader = new AudioFileReader(sourcePath)) duration = reader.TotalTime;
             cancellationToken.ThrowIfCancellationRequested();
             progress.Report(new("Transcribiendo localmente", 0, TimeSpan.Zero, null));
-            var lines = await RunWhisperAsync(executable, model, temporaryWav, duration, progress, cancellationToken).ConfigureAwait(false);
+            // whisper.cpp decodes the original MP3 itself. This avoids a lossy or silent
+            // intermediary conversion on systems whose Media Foundation codecs differ.
+            var lines = await RunWhisperAsync(executable, model, sourcePath, duration, progress, cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
             progress.Report(new("Guardando Markdown", 100, duration, TimeSpan.Zero));
             await File.WriteAllTextAsync(partialPath, BuildMarkdown(sourcePath, lines), new UTF8Encoding(false), cancellationToken).ConfigureAwait(false);
@@ -43,28 +44,8 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
         }
         finally
         {
-            TryDelete(temporaryWav);
             TryDelete(partialPath);
         }
-    }
-
-    private static TimeSpan PrepareWave(string sourcePath, string temporaryWav, CancellationToken token)
-    {
-        using var reader = new AudioFileReader(sourcePath);
-        token.ThrowIfCancellationRequested();
-        ISampleProvider samples = reader;
-        if (samples.WaveFormat.Channels == 2) samples = new StereoToMonoSampleProvider(samples) { LeftVolume = .5f, RightVolume = .5f };
-        else if (samples.WaveFormat.Channels != 1) throw new NotSupportedException("El archivo de audio debe tener uno o dos canales.");
-        if (samples.WaveFormat.SampleRate != 16_000) samples = new WdlResamplingSampleProvider(samples, 16_000);
-        using var writer = new WaveFileWriter(temporaryWav, new WaveFormat(16_000, 16));
-        var buffer = new float[16_000];
-        int read;
-        while ((read = samples.Read(buffer, 0, buffer.Length)) > 0)
-        {
-            token.ThrowIfCancellationRequested();
-            for (var i = 0; i < read; i++) writer.WriteSample(Math.Clamp(buffer[i], -1f, 1f));
-        }
-        return reader.TotalTime;
     }
 
     private async Task<List<string>> RunWhisperAsync(string executable, string model, string wav, TimeSpan duration, IProgress<TranscriptionProgress> progress, CancellationToken cancellationToken)
