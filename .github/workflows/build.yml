@@ -23,38 +23,86 @@ jobs:
           /p:IncludeNativeLibrariesForSelfExtract=true /p:DebugType=None /p:DebugSymbols=false
       - shell: pwsh
         run: |
-          git clone --depth 1 https://github.com/ggml-org/whisper.cpp.git whisper.cpp
+          git init whisper.cpp
+          git -C whisper.cpp fetch --depth 1 https://github.com/ggml-org/whisper.cpp.git 45acbbae461c975622bdb6093176b6ddabd1b9ff
+          git -C whisper.cpp checkout --detach FETCH_HEAD
+          Copy-Item transcriber-runner whisper.cpp/examples/meeting-transcriber -Recurse
+          Add-Content whisper.cpp/examples/CMakeLists.txt 'add_subdirectory(meeting-transcriber)'
           cmake -S whisper.cpp -B whisper.cpp/build -A x64 -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON -DWHISPER_BUILD_SERVER=OFF -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded -DGGML_NATIVE=OFF -DGGML_SSE42=OFF -DGGML_AVX=OFF -DGGML_AVX2=OFF -DGGML_BMI2=OFF
-          cmake --build whisper.cpp/build --config Release --target whisper-cli
+          cmake --build whisper.cpp/build --config Release --target meeting-transcriber
           if ((Select-String whisper.cpp/build/CMakeCache.txt -Pattern '^GGML_(NATIVE|SSE42|AVX|AVX2|BMI2):BOOL=ON').Count -ne 0) { throw 'El motor portable no se ha compilado para CPU x64 genérica.' }
-          $cli = Get-ChildItem whisper.cpp/build -Recurse -Filter whisper-cli.exe | Select-Object -First 1
-          if ($null -eq $cli) { throw 'No se encontró whisper-cli.exe tras compilar whisper.cpp.' }
+          $cli = Get-ChildItem whisper.cpp/build -Recurse -Filter meeting-transcriber.exe | Select-Object -First 1
+          if ($null -eq $cli) { throw 'No se encontró meeting-transcriber.exe tras compilar whisper.cpp.' }
           $transcriber = New-Item -ItemType Directory -Force publish/transcriber
           Copy-Item $cli.FullName $transcriber
           Get-ChildItem $cli.Directory -Filter '*.dll' | Copy-Item -Destination $transcriber
           New-Item -ItemType Directory -Force publish/transcriber/models | Out-Null
           curl.exe -fL --retry 3 https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-small-q5_1.bin -o publish/transcriber/models/ggml-small-q5_1.bin
           if ((Get-Item publish/transcriber/models/ggml-small-q5_1.bin).Length -lt 100MB) { throw 'La descarga del modelo local de transcripción no es válida.' }
-          $wav = New-Object byte[] (32044)
-          [Text.Encoding]::ASCII.GetBytes('RIFF').CopyTo($wav, 0); [BitConverter]::GetBytes([uint32]32036).CopyTo($wav, 4); [Text.Encoding]::ASCII.GetBytes('WAVEfmt ').CopyTo($wav, 8)
-          [BitConverter]::GetBytes([uint32]16).CopyTo($wav, 16); [BitConverter]::GetBytes([uint16]1).CopyTo($wav, 20); [BitConverter]::GetBytes([uint16]1).CopyTo($wav, 22)
-          [BitConverter]::GetBytes([uint32]16000).CopyTo($wav, 24); [BitConverter]::GetBytes([uint32]32000).CopyTo($wav, 28); [BitConverter]::GetBytes([uint16]2).CopyTo($wav, 32); [BitConverter]::GetBytes([uint16]16).CopyTo($wav, 34)
-          [Text.Encoding]::ASCII.GetBytes('data').CopyTo($wav, 36); [BitConverter]::GetBytes([uint32]32000).CopyTo($wav, 40); [IO.File]::WriteAllBytes('smoke.wav', $wav)
-          & $cli.FullName -m publish/transcriber/models/ggml-small-q5_1.bin -f smoke.wav -l es -t 1
-          if ($LASTEXITCODE -ne 0) { throw "La prueba de arranque del motor local falló con código $LASTEXITCODE." }
-          Copy-Item README.md publish/README.md
+          $events = & ./publish/transcriber/meeting-transcriber.exe -m publish/transcriber/models/ggml-small-q5_1.bin -f whisper.cpp/samples/jfk.mp3 -l en
+          if ($LASTEXITCODE -ne 0) { throw "Falló la transcripción del MP3 de prueba: $LASTEXITCODE" }
+          if (-not ($events -match '^@phase:inference.md publish/README.md
           Copy-Item LICENSES publish/LICENSES -Recurse
-          Compress-Archive -Path publish/* -DestinationPath MeetingAudioRecorder-2.0.2-win-x64-portable.zip
-          (Get-FileHash MeetingAudioRecorder-2.0.2-win-x64-portable.zip -Algorithm SHA256).Hash | Set-Content MeetingAudioRecorder-2.0.2-win-x64-portable.zip.sha256
+          Compress-Archive -Path publish/* -DestinationPath MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+          (Get-FileHash MeetingAudioRecorder-2.0.3-win-x64-portable.zip -Algorithm SHA256).Hash | Set-Content MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
       - uses: actions/upload-artifact@v4
         with:
-          name: MeetingAudioRecorder-2.0.2-win-x64-portable
+          name: MeetingAudioRecorder-2.0.3-win-x64-portable
           path: |
-            MeetingAudioRecorder-2.0.2-win-x64-portable.zip
-            MeetingAudioRecorder-2.0.2-win-x64-portable.zip.sha256
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
       - if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            MeetingAudioRecorder-2.0.2-win-x64-portable.zip
-            MeetingAudioRecorder-2.0.2-win-x64-portable.zip.sha256
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
+) -or -not ($events -match '^@activity.md publish/README.md
+          Copy-Item LICENSES publish/LICENSES -Recurse
+          Compress-Archive -Path publish/* -DestinationPath MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+          (Get-FileHash MeetingAudioRecorder-2.0.3-win-x64-portable.zip -Algorithm SHA256).Hash | Set-Content MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeetingAudioRecorder-2.0.3-win-x64-portable
+          path: |
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
+) -or -not ($events -match '^@progress:[1-9][0-9]*.md publish/README.md
+          Copy-Item LICENSES publish/LICENSES -Recurse
+          Compress-Archive -Path publish/* -DestinationPath MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+          (Get-FileHash MeetingAudioRecorder-2.0.3-win-x64-portable.zip -Algorithm SHA256).Hash | Set-Content MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeetingAudioRecorder-2.0.3-win-x64-portable
+          path: |
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
+) -or -not ($events -match '^@segment:.*country')) { throw 'Faltan eventos de progreso o texto esperado en el motor empaquetado.' }
+          Copy-Item README.md publish/README.md
+          Copy-Item LICENSES publish/LICENSES -Recurse
+          Compress-Archive -Path publish/* -DestinationPath MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+          (Get-FileHash MeetingAudioRecorder-2.0.3-win-x64-portable.zip -Algorithm SHA256).Hash | Set-Content MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MeetingAudioRecorder-2.0.3-win-x64-portable
+          path: |
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256
+      - if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip
+            MeetingAudioRecorder-2.0.3-win-x64-portable.zip.sha256

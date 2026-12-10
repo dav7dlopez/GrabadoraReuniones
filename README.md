@@ -1,10 +1,10 @@
-# Meeting Audio Recorder 2.0.2
+# Meeting Audio Recorder 2.0.3
 
 Grabadora local y portable para Windows 11: mezcla el micrófono elegido y el audio reproducido por el dispositivo de salida elegido (WASAPI loopback) en un único archivo. No se conecta a Teams ni a Internet. Para MP3 utiliza un perfil de voz nítida: mono a 96 kbps, pensado para reducir sustancialmente el tamaño sin comprometer la inteligibilidad ni la transcripción.
 
 ## Uso (una página)
 
-1. Descargue y descomprima `MeetingAudioRecorder-2.0.2-win-x64-portable.zip` en una carpeta donde tenga permiso de escritura.
+1. Descargue y descomprima `MeetingAudioRecorder-2.0.3-win-x64-portable.zip` en una carpeta donde tenga permiso de escritura.
 2. Abra `MeetingAudioRecorder.exe`. En **Configuración**, elija como salida el endpoint de sus auriculares USB (por ejemplo, *Plantronics/Poly Blackwire 3225 Series*) y como micrófono su entrada correspondiente. Seleccione MP3 (recomendado) o WAV y la carpeta de destino.
 3. Al abrir, las dos barras monitorizan los dispositivos sin grabar ni generar eco. Compruebe que reaccionan al hablar y reproducir audio.
 4. Inicie la grabación para la reunión y pulse **Detener** al terminar. Puede confirmar un nombre y ubicación; si cancela ese diálogo se conserva la grabación con su nombre automático.
@@ -26,7 +26,7 @@ Los callbacks nunca escriben al disco: colocan datos en búferes. Un escritor de
 
 El portable incorpora `whisper.cpp` y el modelo multilingüe cuantizado `ggml-small-q5_1` (aprox. 181 MiB). El motor se compila con su runtime de Visual C++ estático y para CPU x64 genérica, sin AVX, AVX2 ni BMI2: no necesita instalar el redistribuible de Visual C++ y funciona también en procesadores antiguos. La transcripción procesa directamente el MP3 original con su decodificador local; el archivo nunca se modifica. No usa cuentas, Internet, APIs ni servicios externos durante su ejecución.
 
-La ventana de transcripción es independiente de la grabadora. El motor se inicia con prioridad baja y dos hilos de CPU para que se pueda iniciar otra grabación mientras se transcribe. Esto protege la captura de audio, aunque la transcripción tardará más si el equipo está grabando simultáneamente. El progreso se calcula con las marcas temporales realmente emitidas por el motor; durante la preparación inicial se muestra una barra indeterminada.
+La ventana de transcripción es independiente de la grabadora. El motor se inicia con prioridad baja y dos hilos de CPU para que se pueda iniciar otra grabación mientras se transcribe. Esto protege la captura de audio, aunque la transcripción tardará más si el equipo está grabando simultáneamente. El porcentaje refleja el avance confirmado por Whisper y puede mantenerse fijo dentro de una ventana de audio. Mientras el motor trabaja, se muestra la fase y el tiempo transcurrido; el tiempo restante es orientativo. El 100 % se muestra al guardar el Markdown.
 
 ## Pruebas y validación
 
