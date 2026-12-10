@@ -4,7 +4,7 @@ Grabadora local y portable para Windows 11: mezcla el micrófono elegido y el au
 
 ## Uso (una página)
 
-1. Descargue y descomprima `MeetingAudioRecorder-1.0.0-win-x64-portable.zip` en una carpeta donde tenga permiso de escritura.
+1. Descargue y descomprima `MeetingAudioRecorder-1.1.0-win-x64-portable.zip` en una carpeta donde tenga permiso de escritura.
 2. Abra `MeetingAudioRecorder.exe`. En **Configuración**, elija como salida el endpoint de sus auriculares USB (por ejemplo, *Plantronics/Poly Blackwire 3225 Series*) y como micrófono su entrada correspondiente. Seleccione MP3 (recomendado) o WAV y la carpeta de destino.
 3. Al abrir, las dos barras monitorizan los dispositivos sin grabar ni generar eco. Compruebe que reaccionan al hablar y reproducir audio.
 4. Inicie la grabación para la reunión y pulse **Detener** al terminar. Puede confirmar un nombre y ubicación; si cancela ese diálogo se conserva la grabación con su nombre automático.
