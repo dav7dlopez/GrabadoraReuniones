@@ -16,7 +16,7 @@ public sealed class LocalTranscriber(string baseDirectory, AppLogger log)
         if (!File.Exists(sourcePath)) throw new FileNotFoundException("No se encontró el archivo de audio.", sourcePath);
         var executable = Path.Combine(_baseDirectory, "transcriber", "meeting-transcriber.exe");
         var model = Path.Combine(_baseDirectory, "transcriber", "models", "ggml-small-q5_1.bin");
-        if (!File.Exists(executable) || !File.Exists(model)) throw new InvalidOperationException("No está instalado el motor local de transcripción. Descargue de nuevo el portable completo de la versión 2.0.3.");
+        if (!File.Exists(executable) || !File.Exists(model)) throw new InvalidOperationException("No está instalado el motor local de transcripción. Descargue de nuevo el portable completo de la versión 2.0.4.");
 
         var transcriptFolder = TranscriptionPaths.ResolveFolder(recordingsFolder);
         Directory.CreateDirectory(transcriptFolder);

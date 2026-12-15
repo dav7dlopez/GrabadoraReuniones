@@ -5,15 +5,16 @@ namespace MeetingAudioRecorder;
 public sealed class MainForm : Form
 {
     private readonly string _baseDirectory; private readonly SettingsStore _settingsStore; private readonly AppLogger _log; private readonly DeviceService _devices = new(); private readonly AudioMonitor _monitor;
-    private AppSettings _settings; private RecordingEngine? _engine; private DateTime _started; private readonly System.Windows.Forms.Timer _timer = new() { Interval = 180 };
+    private AppSettings _settings; private RecordingEngine? _engine; private bool _paused; private bool _stopping; private readonly System.Windows.Forms.Timer _timer = new() { Interval = 180 };
     private readonly Button _start = new() { Text = "Iniciar grabación", AutoSize = true }, _stop = new() { Text = "Detener", AutoSize = true, Enabled = false };
+    private readonly Button _pause = new() { Text = "Pausar", AutoSize = true, Enabled = false };
     private TranscriptionForm? _transcriptionForm;
     private readonly Label _status = new() { AutoSize = true }, _duration = new() { Text = "00:00:00", AutoSize = true }, _file = new() { AutoSize = true, MaximumSize = new Size(560, 0) };
     private readonly ProgressBar _micLevel = new() { Maximum = 100, Dock = DockStyle.Fill }, _systemLevel = new() { Maximum = 100, Dock = DockStyle.Fill };
     public MainForm(string baseDirectory)
     {
         _baseDirectory = baseDirectory; _log = new(baseDirectory); _settingsStore = new(baseDirectory); _settingsStore.Warning += ShowWarning; _settings = _settingsStore.Load(); _monitor = new(_log); _monitor.Failed += ShowFailure;
-        Text = "Meeting Audio Recorder 2.0.3"; MinimumSize = new Size(620, 430); Size = new Size(Math.Max(_settings.WindowWidth, 680), Math.Max(_settings.WindowHeight, 470)); StartPosition = _settings.WindowX >= 0 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
+        Text = "Meeting Audio Recorder 2.0.4"; MinimumSize = new Size(620, 430); Size = new Size(Math.Max(_settings.WindowWidth, 680), Math.Max(_settings.WindowHeight, 470)); StartPosition = _settings.WindowX >= 0 ? FormStartPosition.Manual : FormStartPosition.CenterScreen;
         if (_settings.WindowX >= 0) Location = new Point(_settings.WindowX, _settings.WindowY); if (_settings.WindowMaximized) WindowState = FormWindowState.Maximized;
         AutoScaleMode = AutoScaleMode.Dpi;
         var configuration = new Button { Text = "Configuración", AutoSize = true }; var transcribe = new Button { Text = "Transcribir…", AutoSize = true }; var recordings = new LinkLabel { Text = "Abrir grabaciones", AutoSize = true }; var transcripts = new LinkLabel { Text = "Abrir transcripciones", AutoSize = true }; var logs = new LinkLabel { Text = "Abrir logs", AutoSize = true }; var openFile = new LinkLabel { Text = "Abrir archivo", AutoSize = true };
@@ -28,13 +29,13 @@ public sealed class MainForm : Form
         var legal = new Label { Text = "Grabe únicamente conforme a las políticas de su empresa y la legislación aplicable.", AutoSize = true, ForeColor = Color.DimGray, Dock = DockStyle.Fill, Margin = new Padding(0, 0, 0, 10) }; root.Controls.Add(legal, 0, 0); root.SetColumnSpan(legal, 2);
         var micLevelRow = CreateLevelRow(_micLevel); var systemLevelRow = CreateLevelRow(_systemLevel);
         AddPair(1, "Estado", _status); AddPair(2, "Duración", _duration); AddPair(3, "Micrófono", micLevelRow); AddPair(4, "Audio de salida", systemLevelRow); AddPair(5, "Archivo", _file);
-        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 8, 0, 2) }; buttons.Controls.AddRange([_start, _stop, transcribe, configuration]); root.Controls.Add(buttons, 0, 6); root.SetColumnSpan(buttons, 2);
+        var buttons = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = false, Padding = new Padding(0, 8, 0, 2) }; buttons.Controls.AddRange([_start, _pause, _stop, transcribe, configuration]); root.Controls.Add(buttons, 0, 6); root.SetColumnSpan(buttons, 2);
         var links = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.LeftToRight, WrapContents = true, Padding = new Padding(0, 4, 0, 0) }; links.Controls.AddRange([recordings, transcripts, openFile, logs]); root.Controls.Add(links, 0, 7); root.SetColumnSpan(links, 2);
         Controls.Add(root);
         new ToolTip().SetToolTip(_start, "Comienza a mezclar micrófono y audio de salida en un archivo local."); new ToolTip().SetToolTip(configuration, "Seleccione dispositivos, carpeta, formato y ganancias."); new ToolTip().SetToolTip(_micLevel, "Nivel de entrada antes de aplicar la ganancia.");
-        _start.Click += (_, _) => Start(); _stop.Click += async (_, _) => await StopAsync(); configuration.Click += (_, _) => Configure(); transcribe.Click += (_, _) => OpenTranscription(); recordings.Click += (_, _) => OpenFolder(CurrentFolder()); transcripts.Click += (_, _) => OpenFolder(TranscriptionPaths.ResolveFolder(CurrentFolder())); logs.Click += (_, _) => OpenFolder(Path.Combine(_baseDirectory, "logs")); openFile.Click += (_, _) => OpenFile(); _timer.Tick += (_, _) => UpdateDisplay();
-        FormClosing += async (_, e) => { if (_engine is not null) { e.Cancel = true; if (MessageBox.Show("Hay una grabación en curso. ¿Desea detenerla y cerrar?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) { await StopAsync(); Close(); } return; } SaveWindowSettings(); };
-        _timer.Start(); StartMonitoring(); _log.Info($"Meeting Audio Recorder 2.0.3 started; OS={Environment.OSVersion}");
+        _pause.Click += (_, _) => TogglePause(); _start.Click += (_, _) => Start(); _stop.Click += async (_, _) => await StopAsync(); configuration.Click += (_, _) => Configure(); transcribe.Click += (_, _) => OpenTranscription(); recordings.Click += (_, _) => OpenFolder(CurrentFolder()); transcripts.Click += (_, _) => OpenFolder(TranscriptionPaths.ResolveFolder(CurrentFolder())); logs.Click += (_, _) => OpenFolder(Path.Combine(_baseDirectory, "logs")); openFile.Click += (_, _) => OpenFile(); _timer.Tick += (_, _) => UpdateDisplay();
+        FormClosing += async (_, e) => { if (_engine is not null) { e.Cancel = true; if (_stopping) return; if (MessageBox.Show("Hay una grabación en curso. ¿Desea detenerla y cerrar?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes) { await StopAsync(); Close(); } return; } SaveWindowSettings(); };
+        _timer.Start(); StartMonitoring(); _log.Info($"Meeting Audio Recorder 2.0.4 started; OS={Environment.OSVersion}");
     }
     private static TableLayoutPanel CreateLevelRow(ProgressBar level)
     {
@@ -65,13 +66,23 @@ public sealed class MainForm : Form
         try
         {
             var folder = CurrentFolder(); Directory.CreateDirectory(folder); var final = RecordingNames.Create(folder, DateTime.Now, _settings.OutputFormat == "WAV" ? ".wav" : ".mp3"); var temp = final + ".recording.wav";
-            _monitor.Dispose(); _engine = new(render, mic, _log) { MicrophoneGain = _settings.MicrophoneGain, SystemGain = _settings.SystemGain }; _engine.Failed += ShowFailure; _engine.Start(temp); _file.Text = Path.GetFileName(final); _file.Tag = final; _started = DateTime.Now; _status.Text = "Grabando"; _start.Enabled = false; _stop.Enabled = true;
+            _monitor.Dispose(); _engine = new(render, mic, _log) { MicrophoneGain = _settings.MicrophoneGain, SystemGain = _settings.SystemGain }; _engine.Failed += ShowFailure; _engine.Start(temp); _file.Text = Path.GetFileName(final); _file.Tag = final; _paused = false; _pause.Text = "Pausar"; _pause.Enabled = true; _duration.Text = "00:00:00"; _status.Text = "Grabando"; _start.Enabled = false; _stop.Enabled = true;
         }
         catch (Exception ex) { _log.Error("Start requested", ex); ShowError("No se pudo iniciar la grabación", ex.Message); _engine?.Dispose(); _engine = null; StartMonitoring(); }
     }
+    private void TogglePause()
+    {
+        if (_engine is null || _stopping) return;
+        _paused = !_paused;
+        _engine.SetPaused(_paused);
+        _pause.Text = _paused ? "Reanudar" : "Pausar";
+        _status.Text = _paused ? "Grabación en pausa" : "Grabando";
+        UpdateDisplay();
+    }
+
     private async Task StopAsync()
     {
-        var engine = _engine; if (engine is null) return; _stop.Enabled = false; _status.Text = "Finalizando archivo";
+        var engine = _engine; if (engine is null || _stopping) return; _stopping = true; _pause.Enabled = false; _stop.Enabled = false; _status.Text = "Finalizando archivo";
         try
         {
             var saved = await engine.StopAsync((string)_file.Tag!, _settings.OutputFormat); _status.Text = "Guardando";
@@ -79,7 +90,7 @@ public sealed class MainForm : Form
             _file.Text = saved; _file.Tag = saved; _status.Text = "Grabación guardada";
         }
         catch (Exception ex) { _log.Error("Stop requested", ex); _status.Text = "Error"; ShowError("No se pudo finalizar la grabación", ex.Message); }
-        finally { engine.Dispose(); _engine = null; _start.Enabled = true; StartMonitoring(); }
+        finally { engine.Dispose(); _engine = null; _stopping = false; _paused = false; _pause.Text = "Pausar"; _start.Enabled = true; StartMonitoring(); }
     }
     private string ChooseFinalName(string saved)
     {
@@ -90,7 +101,7 @@ public sealed class MainForm : Form
     }
     private void UpdateDisplay()
     {
-        if (_engine is null) _monitor.Decay(); var mic = _engine?.MicrophonePeak ?? _monitor.MicrophonePeak; var system = _engine?.SystemPeak ?? _monitor.SystemPeak; _micLevel.Value = Math.Min(100, (int)(mic * 100)); _systemLevel.Value = Math.Min(100, (int)(system * 100)); if (_engine is not null) _duration.Text = (DateTime.Now - _started).ToString(@"hh\:mm\:ss");
+        if (_engine is null) _monitor.Decay(); var mic = _engine?.MicrophonePeak ?? _monitor.MicrophonePeak; var system = _engine?.SystemPeak ?? _monitor.SystemPeak; _micLevel.Value = Math.Min(100, (int)(mic * 100)); _systemLevel.Value = Math.Min(100, (int)(system * 100)); if (_engine is not null) _duration.Text = _engine.RecordedDuration.ToString(@"hh\:mm\:ss");
     }
     private string CurrentFolder() => RecordingNames.ResolveFolder(_baseDirectory, _settings.RecordingsFolder);
     private void OpenFile() { if (_file.Tag is string path && File.Exists(path)) Process.Start(new ProcessStartInfo { FileName = path, UseShellExecute = true }); }

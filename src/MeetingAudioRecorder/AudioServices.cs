@@ -56,6 +56,25 @@ public sealed class RecordingEngine : IDisposable
     private WasapiLoopbackCapture? _loopback; private WasapiCapture? _mic;
     private BufferedWaveProvider? _loopbackBuffer; private BufferedWaveProvider? _micBuffer;
     private CancellationTokenSource? _stop; private Task? _writer; private WaveFileWriter? _wav;
+    private readonly object _audioGate = new();
+    private bool _paused;
+    private int _captureEpoch;
+    private long _writtenFrames;
+    public TimeSpan RecordedDuration => TimeSpan.FromSeconds(Interlocked.Read(ref _writtenFrames) / (double)SampleRate);
+
+    public void SetPaused(bool paused)
+    {
+        lock (_audioGate)
+        {
+            if (_paused == paused) return;
+            _paused = paused;
+            _captureEpoch++;
+            _micBuffer?.ClearBuffer();
+            _loopbackBuffer?.ClearBuffer();
+            MicrophonePeak = SystemPeak = 0;
+        }
+    }
+
     private string? _temporaryPath; private bool _disposed;
     public float MicrophoneGain { get; set; } = .8f; public float SystemGain { get; set; } = .8f;
     public float MicrophonePeak { get; private set; } public float SystemPeak { get; private set; }
@@ -85,22 +104,34 @@ public sealed class RecordingEngine : IDisposable
     private static BufferedWaveProvider NewBuffer(WaveFormat format) => new(format) { BufferDuration = TimeSpan.FromSeconds(4), DiscardOnBufferOverflow = true, ReadFully = false };
     private void Add(BufferedWaveProvider buffer, WaveInEventArgs e)
     {
-        try { buffer.AddSamples(e.Buffer, 0, e.BytesRecorded); }
+        try { lock (_audioGate) { if (!_paused) buffer.AddSamples(e.Buffer, 0, e.BytesRecorded); } }
         catch (Exception ex) { _log.Error("Audio callback failure", ex); Failed?.Invoke("Error al recibir audio; se conservará lo grabado."); }
     }
     private async Task WriteLoop(CancellationToken token)
     {
         try
         {
-            var mic = CreateProvider(() => _micBuffer!, _mic!.WaveFormat); var system = CreateProvider(() => _loopbackBuffer!, _loopback!.WaveFormat);
+            ISampleProvider? mic = null, system = null;
+            var epoch = -1;
             var frames = new float[SampleRate / 50 * 2]; // fixed timeline: missing buffers become silence
             using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(20));
             while (await timer.WaitForNextTickAsync(token).ConfigureAwait(false))
             {
-                Array.Clear(frames); var m = new float[frames.Length]; var s = new float[frames.Length];
-                mic.Read(m, 0, m.Length); system.Read(s, 0, s.Length);
-                MicrophonePeak = AudioMath.Peak(m); SystemPeak = AudioMath.Peak(s);
-                AudioMath.Mix(m, s, frames, MicrophoneGain, SystemGain); _wav!.WriteSamples(frames, 0, frames.Length);
+                lock (_audioGate)
+                {
+                    if (_paused) continue;
+                    if (epoch != _captureEpoch)
+                    {
+                        mic = CreateProvider(() => _micBuffer!, _mic!.WaveFormat);
+                        system = CreateProvider(() => _loopbackBuffer!, _loopback!.WaveFormat);
+                        epoch = _captureEpoch;
+                    }
+                    Array.Clear(frames); var m = new float[frames.Length]; var s = new float[frames.Length];
+                    mic!.Read(m, 0, m.Length); system!.Read(s, 0, s.Length);
+                    MicrophonePeak = AudioMath.Peak(m); SystemPeak = AudioMath.Peak(s);
+                    AudioMath.Mix(m, s, frames, MicrophoneGain, SystemGain); _wav!.WriteSamples(frames, 0, frames.Length);
+                    Interlocked.Add(ref _writtenFrames, frames.Length / 2);
+                }
             }
         }
         catch (OperationCanceledException) { }
